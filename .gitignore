@@ -1,3 +1,6 @@
 .venv
 .pytest_cache
 __pycache__
+output/contacto_demo.png
+output/cv_demo.pdf
+demo_cli.py

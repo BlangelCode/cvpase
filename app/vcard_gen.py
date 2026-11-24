@@ -17,25 +17,28 @@ def _sanitize_vcard_value(text: str, max_len: int | None = None) -> str:
     return escaped
 
 
-def build_vcard(contact: ContactInfo, note: str = "", max_note_len: int = 160) -> str:
+def _build_vcard(contact: ContactInfo, note: str = "", max_note_len: int = 160) -> str:
     """Construye un bloque vCard 3.0 estándar a partir de ContactInfo."""
     full_name = _sanitize_vcard_value(contact.full_name, max_len=100)
     role_title = _sanitize_vcard_value(contact.role_title, max_len=100)
     phone = _sanitize_vcard_value(contact.phone, max_len=30)
     email = _sanitize_vcard_value(contact.email, max_len=120)
     clean_note = _sanitize_vcard_value(note, max_len=max_note_len)
+    location = _sanitize_vcard_value(contact.location, max_len=30)
 
     lines = [
         "BEGIN:VCARD",
         "VERSION:3.0",
+        f"N:{full_name.split()[0]};{full_name.split()[1]};;;",
         f"FN:{full_name}",
-        f"N:{full_name};;;;",
         f"TITLE:{role_title}",
         f"TEL;TYPE=CELL:{phone}",
     ]
 
     if email:
         lines.append(f"EMAIL;TYPE=INTERNET:{email}")
+    if location:
+        lines.append(f"ADR;TYPE=HOME:;;{location};;;;")
     if clean_note:
         lines.append(f"NOTE:{clean_note}")
 
@@ -43,7 +46,7 @@ def build_vcard(contact: ContactInfo, note: str = "", max_note_len: int = 160) -
     return "\n".join(lines)
 
 
-def generate_qr_image(
+def _generate_qr_image(
     payload: str,
     output_path: Path,
     box_size: int = 8,
@@ -77,6 +80,6 @@ def generate_contact_qr(
     note: str = "",
     max_note_len: int = 160,
 ) -> Path:
-    """Atajo que construye la vCard del contacto y guarda su imagen QR."""
-    vcard_text = build_vcard(contact=contact, note=note, max_note_len=max_note_len)
-    return generate_qr_image(payload=vcard_text, output_path=output_path)
+    """Atajo que construye la vCard del contacto y guarda su imagen QR. Esta es la función que debe de ejecutar el programa"""
+    vcard_text = _build_vcard(contact=contact, note=note, max_note_len=max_note_len)
+    return _generate_qr_image(payload=vcard_text, output_path=output_path)
