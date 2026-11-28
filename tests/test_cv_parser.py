@@ -2,7 +2,12 @@ from pathlib import Path
 
 from reportlab.pdfgen import canvas
 
-from app.cv_parser import analyze_cv_for_role, extract_text_from_pdf, normalize_cv_text
+from app.cv_parser import (
+    analyze_cv_for_role,
+    extract_text_from_pdf,
+    normalize_cv_text,
+    parse_cv_text,
+)
 from app.models import ContactInfo, CVProfile
 
 
@@ -52,6 +57,55 @@ def test_normalize_cv_text_uses_manual_text_fallback() -> None:
 
     assert warnings == []
     assert text == "Experiencia en soporte técnico y SQL"
+
+
+def test_parse_cv_text_extracts_contact_and_sections() -> None:
+    parsed = parse_cv_text(
+        """
+        Ana Pérez
+        Desarrolladora Python
+        ana.perez@example.com
+        +58 412-1234567
+
+        Resumen profesional
+        Desarrollo APIs seguras con Python y SQL.
+
+        Habilidades
+        Python, SQL, Git
+
+        Experiencia
+        Desarrollo de automatizaciones con resultados medibles.
+
+        Educación
+        Ingeniería Informática
+        """
+    )
+
+    assert parsed["full_name"] == "Ana Pérez"
+    assert parsed["role_title"] == "Desarrolladora Python"
+    assert parsed["email"] == "ana.perez@example.com"
+    assert parsed["phone"] == "+58 412-1234567"
+    assert parsed["skills"] == ["Python", "SQL", "Git"]
+    assert parsed["experience"] == ["Desarrollo de automatizaciones con resultados medibles."]
+    assert parsed["education"] == ["Ingeniería Informática"]
+
+
+def test_parse_cv_text_handles_inline_pdf_sections() -> None:
+    parsed = parse_cv_text(
+        "Ana Pérez | Python Developer "
+        "ana.perez@example.com +58 412-1234567 "
+        "RESUMEN Desarrollo APIs seguras con Python y SQL "
+        "HABILIDADES Python, SQL, Git "
+        "EXPERIENCIA Automatización de reportes "
+        "EDUCACIÓN Ingeniería Informática"
+    )
+
+    assert parsed["full_name"] == "Ana Pérez"
+    assert parsed["role_title"] == "Python Developer"
+    assert parsed["summary"] == "Desarrollo APIs seguras con Python y SQL"
+    assert parsed["skills"] == ["Python", "SQL", "Git"]
+    assert parsed["experience"] == ["Automatización de reportes"]
+    assert parsed["education"] == ["Ingeniería Informática"]
 
 
 def test_analyze_cv_for_role_identifies_matched_and_missing_keywords() -> None:

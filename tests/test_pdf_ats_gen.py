@@ -1,7 +1,9 @@
 from pathlib import Path
 import re
 
-from app.models import ATSAnalysis, ContactInfo, CVProfile
+from pypdf import PdfReader
+
+from app.models import ATSAnalysis, ContactInfo, CVProfile, CVTemplate
 from app.pdf_ats_gen import generate_ats_pdf
 
 
@@ -81,3 +83,21 @@ def test_generate_ats_pdf_applies_optimized_summary_and_warns_when_empty(
 
     assert res_no_summary.pdf_path == str(pdf_without_summary)
     assert len(res_no_summary.warnings) == 1
+
+
+def test_generate_all_templates_produce_readable_pdfs(tmp_path: Path) -> None:
+    profile = _build_profile_with_special_chars()
+
+    for template in CVTemplate:
+        output_path = tmp_path / f"{template.value}.pdf"
+        result = generate_ats_pdf(profile, output_path, template=template)
+
+        assert result.pdf_path == str(output_path)
+        assert result.warnings == []
+        assert output_path.read_bytes().startswith(b"%PDF-")
+        extracted_text = "\n".join(
+            page.extract_text() or "" for page in PdfReader(output_path).pages
+        )
+        assert "Ángel López" in extracted_text
+        assert "FastAPI" in extracted_text
+        assert "Automatización de flujos" in extracted_text

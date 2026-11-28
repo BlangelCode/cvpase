@@ -20,6 +20,7 @@
 
 4. **Native Modular Python GUI (`ui/`):**
    * Built with reusable UI components without needing HTML, CSS, or JavaScript.
+   * Organized into three screens—profile and ATS analysis, interview practice, and PDF/QR export—with a sidebar for navigation. Profile data remains available across screens.
    * Low CPU and RAM resource consumption.
 
 5. **Privacy by Design:**
@@ -89,13 +90,12 @@ pip install -r requirements.txt
    python main.py
    ```
 
-2. **Load or input your CV:** Enter your details or upload an existing PDF resume to analyze ATS readability via `cv_parser`.
+2. **Profile and ATS:** Upload a PDF or paste CV text in the shared intake panel, then analyze it against the target role. Use **Add/Edit CV** to maintain structured profile details; the same CV data is available in all three screens.
 
-3. **Generate your ATS-optimized CV:** Click **Generate ATS PDF** to export the formatted version into the `output/` folder.
+3. **Practice an interview:** Use the sidebar to open the interview screen, start a session for the target role, and answer each question. **Add/Edit CV** remains available here.
 
-4. **Simulate an interview:** Navigate to the interview section to answer role-specific questions and receive actionable feedback.
+4. **Export files:** Open the export screen from the sidebar to create an ATS-compatible PDF or a vCard QR code in the `output/` folder.
 
-5. **Export contact QR:** Create your `vCard` QR code to attach to portfolio profiles or display directly on your mobile screen.
 
 ## 📊 SDG Alignment (Goal 8)
 

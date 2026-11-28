@@ -12,14 +12,16 @@ from reportlab.lib.units import inch
 from reportlab.platypus import (
     BaseDocTemplate,
     Frame,
+    FrameBreak,
     HRFlowable,
     KeepTogether,
+    NextPageTemplate,
     PageTemplate,
     Paragraph,
     Spacer,
 )
 
-from app.models import ATSAnalysis, CVProfile, ExportResult
+from app.models import ATSAnalysis, CVProfile, CVTemplate, ExportResult
 
 
 def _escape_pdf(value: str) -> str:
@@ -72,16 +74,237 @@ def _append_string_items(
             story.append(Paragraph(content, style))
 
 
+def _generate_two_column_pdf(
+    profile: CVProfile,
+    target: Path,
+    analysis: ATSAnalysis | None,
+    compress: bool,
+    template: CVTemplate,
+) -> ExportResult:
+    warnings: list[str] = []
+    is_sidebar = template is CVTemplate.MODERN_SIDEBAR
+    margin = 0.55 * inch
+    page_width, page_height = LETTER
+    usable_width = page_width - 2 * margin
+    gap = 0.22 * inch
+    sidebar_width = usable_width * (0.33 if is_sidebar else 0.38)
+    main_width = usable_width - sidebar_width - gap
+    frame_height = page_height - 2 * margin
+    sidebar_color = HexColor("#312E81") if is_sidebar else HexColor("#F1F5F9")
+    sidebar_text = HexColor("#FFFFFF") if is_sidebar else HexColor("#0F172A")
+    accent_color = HexColor("#C4B5FD") if is_sidebar else HexColor("#0F766E")
+    main_text = HexColor("#0F172A")
+    secondary_text = HexColor("#475569")
+
+    styles = getSampleStyleSheet()
+    name_style = ParagraphStyle(
+        "ModernName",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=20 if is_sidebar else 18,
+        leading=24,
+        textColor=sidebar_text,
+        spaceAfter=5,
+    )
+    role_style = ParagraphStyle(
+        "ModernRole",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=10,
+        leading=14,
+        textColor=accent_color,
+        spaceAfter=14,
+    )
+    sidebar_heading = ParagraphStyle(
+        "ModernSidebarHeading",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=9,
+        leading=12,
+        textColor=accent_color,
+        spaceBefore=10,
+        spaceAfter=5,
+    )
+    sidebar_body = ParagraphStyle(
+        "ModernSidebarBody",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=11,
+        textColor=sidebar_text,
+        spaceAfter=4,
+    )
+    main_heading = ParagraphStyle(
+        "ModernMainHeading",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=11,
+        leading=14,
+        textColor=accent_color,
+        spaceBefore=9,
+        spaceAfter=5,
+    )
+    main_body = ParagraphStyle(
+        "ModernMainBody",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=9.5,
+        leading=13,
+        textColor=main_text,
+        spaceAfter=5,
+    )
+    main_item = ParagraphStyle(
+        "ModernMainItem",
+        parent=main_body,
+        leftIndent=10,
+        firstLineIndent=-8,
+        spaceAfter=5,
+    )
+
+    def draw_sidebar(canvas, _document) -> None:
+        canvas.saveState()
+        canvas.setFillColor(sidebar_color)
+        canvas.rect(margin, margin, sidebar_width, frame_height, fill=1, stroke=0)
+        canvas.restoreState()
+
+    first_page = PageTemplate(
+        id="ModernFirstPage",
+        frames=[
+            Frame(
+                margin,
+                margin,
+                sidebar_width,
+                frame_height,
+                leftPadding=11,
+                rightPadding=11,
+                topPadding=13,
+                bottomPadding=8,
+                id="modern_sidebar",
+            ),
+            Frame(
+                margin + sidebar_width + gap,
+                margin,
+                main_width,
+                frame_height,
+                leftPadding=0,
+                rightPadding=0,
+                topPadding=8,
+                bottomPadding=0,
+                id="modern_main",
+            ),
+        ],
+        onPage=draw_sidebar,
+    )
+    continuation = PageTemplate(
+        id="ModernContinuation",
+        frames=[
+            Frame(
+                margin,
+                margin,
+                usable_width,
+                frame_height,
+                leftPadding=0,
+                rightPadding=0,
+                topPadding=0,
+                bottomPadding=0,
+                id="modern_continuation",
+            )
+        ],
+    )
+    doc = BaseDocTemplate(
+        str(target),
+        pagesize=LETTER,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
+        title=f"CV - {profile.contact.full_name}",
+        author=profile.contact.full_name,
+        pageCompression=0 if compress else 0,
+    )
+    doc.addPageTemplates([first_page, continuation])
+
+    contact = profile.contact
+    sidebar_story: list = [
+        Paragraph(_escape_pdf(contact.full_name), name_style),
+        Paragraph(_escape_pdf(contact.role_title), role_style),
+        Paragraph("CONTACTO", sidebar_heading),
+    ]
+    for detail in (contact.email, contact.phone, contact.location):
+        if detail.strip():
+            sidebar_story.append(Paragraph(_escape_pdf(detail), sidebar_body))
+
+    if profile.skills:
+        sidebar_story.append(Paragraph("HABILIDADES", sidebar_heading))
+        _append_string_items(sidebar_story, profile.skills, sidebar_body, "• ")
+    if profile.education:
+        sidebar_story.append(Paragraph("FORMACIÓN", sidebar_heading))
+        _append_string_items(sidebar_story, profile.education, sidebar_body, "• ")
+
+    summary_text = (
+        analysis.optimized_summary.strip()
+        if analysis and analysis.optimized_summary.strip()
+        else profile.summary.strip()
+    )
+    main_story: list = []
+    if analysis and analysis.target_role:
+        main_story.extend(
+            [
+                Paragraph("PUESTO OBJETIVO", main_heading),
+                Paragraph(_escape_pdf(analysis.target_role), main_body),
+            ]
+        )
+    if summary_text:
+        main_story.extend(
+            [
+                Paragraph("RESUMEN PROFESIONAL", main_heading),
+                Paragraph(_escape_pdf(summary_text), main_body),
+            ]
+        )
+    else:
+        warnings.append("El perfil no incluye resumen profesional.")
+
+    if profile.experience:
+        main_story.append(Paragraph("EXPERIENCIA", main_heading))
+        _append_string_items(main_story, profile.experience, main_item, "• ")
+    if not (profile.skills or profile.experience or profile.education or summary_text):
+        warnings.append("El perfil no incluye información para mostrar.")
+
+    doc.build(
+        [
+            NextPageTemplate("ModernContinuation"),
+            *sidebar_story,
+            FrameBreak(),
+            *main_story,
+        ]
+    )
+    if not target.exists() or target.stat().st_size == 0:
+        warnings.append("No se pudo verificar el tamaño del archivo PDF generado.")
+        return ExportResult(pdf_path=None, qr_path=None, warnings=warnings)
+    return ExportResult(pdf_path=str(target), qr_path=None, warnings=warnings)
+
+
 def generate_ats_pdf(
     profile: CVProfile,
     output_path: Path | str,
     analysis: ATSAnalysis | None = None,
-    compress: bool = False
+    compress: bool = False,
+    template: CVTemplate = CVTemplate.ATS_CLASSIC,
 ) -> ExportResult:
-    """Genera un PDF de una sola columna con texto seleccionable para filtros ATS."""
+    """Genera un PDF seleccionable con la plantilla de currículum indicada."""
     target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    if template in (CVTemplate.MODERN_SIDEBAR, CVTemplate.MODERN_MINIMAL):
+        return _generate_two_column_pdf(
+            profile=profile,
+            target=target,
+            analysis=analysis,
+            compress=compress,
+            template=template,
+        )
+
     warnings: list[str] = []
+    is_compact = template is CVTemplate.ATS_COMPACT
 
     styles = getSampleStyleSheet()
     primary_dark = HexColor("#0F172A")
@@ -91,8 +314,8 @@ def generate_ats_pdf(
         "ATSName",
         parent=styles["Normal"],
         fontName="Helvetica-Bold",
-        fontSize=16,
-        leading=20,
+        fontSize=15 if is_compact else 16,
+        leading=18 if is_compact else 20,
         textColor=primary_dark,
         alignment=TA_LEFT,
         spaceAfter=4,
@@ -101,8 +324,8 @@ def generate_ats_pdf(
         "ATSMeta",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=9.5,
-        leading=13,
+        fontSize=9 if is_compact else 9.5,
+        leading=12 if is_compact else 13,
         textColor=secondary_text,
         alignment=TA_LEFT,
         spaceAfter=4,
@@ -111,8 +334,8 @@ def generate_ats_pdf(
         "ATSHeading",
         parent=styles["Normal"],
         fontName="Helvetica-Bold",
-        fontSize=11,
-        leading=14,
+        fontSize=10 if is_compact else 11,
+        leading=12 if is_compact else 14,
         textColor=primary_dark,
         alignment=TA_LEFT,
     )
@@ -120,8 +343,8 @@ def generate_ats_pdf(
         "ATSBody",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=10,
-        leading=14,
+        fontSize=9.5 if is_compact else 10,
+        leading=12 if is_compact else 14,
         textColor=primary_dark,
         alignment=TA_LEFT,
         spaceAfter=4,
@@ -130,8 +353,8 @@ def generate_ats_pdf(
         "ATSItem",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=9.8,
-        leading=13.5,
+        fontSize=9 if is_compact else 9.8,
+        leading=11 if is_compact else 13.5,
         textColor=primary_dark,
         leftIndent=10,
         firstLineIndent=-8,
@@ -139,7 +362,7 @@ def generate_ats_pdf(
         spaceAfter=3,
     )
 
-    margin = 0.65 * inch
+    margin = (0.45 if is_compact else 0.65) * inch
     page_width, page_height = LETTER
     frame = Frame(
         margin,

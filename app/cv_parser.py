@@ -131,6 +131,175 @@ def _build_target_keywords(target_role: str) -> list[str]:
     return keywords[:20]
 
 
+_SECTION_PATTERNS = {
+    "summary": re.compile(
+        r"^(?:resumen(?: profesional)?|perfil(?: profesional)?|sobre m[ií]|profile|summary)\s*:?\s*$",
+        re.I,
+    ),
+    "skills": re.compile(
+        r"^(?:habilidades|competencias|tecnolog[ií]as|conocimientos|skills|technologies)\s*:?\s*$",
+        re.I,
+    ),
+    "experience": re.compile(
+        r"^(?:experiencia(?: (?:laboral|profesional))?|proyectos(?: relevantes)?|experience|projects)\s*:?\s*$",
+        re.I,
+    ),
+    "education": re.compile(
+        r"^(?:educaci[oó]n|formaci[oó]n(?: acad[eé]mica)?|estudios|education)\s*:?\s*$",
+        re.I,
+    ),
+}
+
+
+def parse_cv_text(raw_text: str) -> dict[str, str | list[str]]:
+    """Extrae campos básicos de currículum sin inventar datos."""
+    text = " ".join((raw_text or "").replace("\r\n", "\n").split())
+    if not text:
+        return {}
+
+    lines = [
+        " ".join(line.split())
+        for line in (raw_text or "").replace("\r\n", "\n").split("\n")
+        if " ".join(line.split())
+    ]
+
+    result: dict[str, str | list[str]] = {}
+
+    header_marker = re.compile(
+        r"(?i)\b("
+        r"resumen(?:\s+profesional)?|perfil(?:\s+profesional)?|sobre\s+mí|"
+        r"profile|summary|"
+        r"habilidades|competencias|tecnologías|conocimientos|skills|technologies|"
+        r"experiencia(?:\s+(?:laboral|profesional))?|proyectos(?:\s+relevantes)?|experience|projects|"
+        r"educación|formación(?:\s+académica)?|estudios|education"
+        r")\b\s*:?"
+    )
+    marker_matches = list(header_marker.finditer(raw_text))
+    inline_sections: dict[str, list[str]] = {}
+    for position, match in enumerate(marker_matches):
+        marker = match.group(1).lower()
+        if re.search(r"resumen|perfil|sobre m[ií]|summary|profile", marker, re.I):
+            section = "summary"
+        elif re.search(r"habilidades|competencias|tecnolog|conocimientos|skills|technologies", marker, re.I):
+            section = "skills"
+        elif re.search(r"experiencia|proyectos|experience|projects", marker, re.I):
+            section = "experience"
+        else:
+            section = "education"
+
+        end = marker_matches[position + 1].start() if position + 1 < len(marker_matches) else len(raw_text)
+        value = " ".join(raw_text[match.end():end].split())
+        value = re.sub(r"^\s*[:\-|]+\s*", "", value)
+        if value:
+            inline_sections.setdefault(section, []).append(value)
+
+    email_match = re.search(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", raw_text, re.I)
+    if email_match:
+        result["email"] = email_match.group(0)
+
+    phone_match = re.search(
+        r"(?:\+\d{1,3}[\s.-]*)?(?:\(?\d{2,4}\)?[\s.-]*)?\d{3}[\s.-]*\d{3}[\s.-]*\d{2,4}",
+        raw_text,
+    )
+    if phone_match:
+        result["phone"] = " ".join(phone_match.group(0).split())
+
+    section_positions: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        for section, pattern in _SECTION_PATTERNS.items():
+            if pattern.match(line.strip()):
+                section_positions.append((index, section))
+                break
+
+    section_values: dict[str, list[str]] = {}
+    for position, (start, section) in enumerate(section_positions):
+        end = section_positions[position + 1][0] if position + 1 < len(section_positions) else len(lines)
+        values = []
+        for line in lines[start + 1 : end]:
+            if re.search(r"@|\+?\d[\d\s().-]{7,}", line):
+                continue
+            if " ".join(line.split()):
+                values.append(" ".join(line.split()))
+        section_values[section] = values
+
+    summary_values = inline_sections.get("summary") or section_values.get("summary", [])
+    if summary_values:
+        result["summary"] = " ".join(summary_values)
+
+    skills_values = inline_sections.get("skills") or section_values.get("skills", [])
+    if skills_values:
+        skills: list[str] = []
+        for value in skills_values:
+            for item in re.split(r"[,;|•]+", value):
+                cleaned = " ".join(item.strip(" \t-•").split())
+                if cleaned and cleaned not in skills:
+                    skills.append(cleaned)
+        result["skills"] = skills
+
+    experience_values = inline_sections.get("experience") or section_values.get("experience", [])
+    if experience_values:
+        experience: list[str] = []
+        for value in experience_values:
+            cleaned = " ".join(value.strip(" \t-•").split())
+            if cleaned and cleaned not in experience:
+                experience.append(cleaned)
+        result["experience"] = experience
+
+    education_values = inline_sections.get("education") or section_values.get("education", [])
+    if education_values:
+        education: list[str] = []
+        for value in education_values:
+            cleaned = " ".join(value.strip(" \t-•").split())
+            if cleaned and cleaned not in education:
+                education.append(cleaned)
+        result["education"] = education
+
+    first_line = lines[0].strip(" \t-|")
+    if "|" in first_line:
+        name_part, inline_role = (part.strip() for part in first_line.split("|", 1))
+        if name_part:
+            first_line = name_part
+        if inline_role:
+            inline_role = re.split(r"(?i)(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|RESUMEN\b|HABILIDADES\b|EXPERIENCIA\b|EDUCACIÓN\b)", inline_role, maxsplit=1)[0]
+            if inline_role.strip():
+                result["role_title"] = inline_role.strip(" \t-|")[:120]
+    elif " - " in first_line:
+        name_part, inline_role = (part.strip() for part in first_line.split(" - ", 1))
+        if name_part:
+            first_line = name_part
+        if inline_role:
+            result["role_title"] = inline_role[:120]
+
+    first_line = re.sub(r"\([^)]*\)", "", first_line).strip(" \t-|")
+    name_words = first_line.split()
+    looks_like_name = (
+        2 <= len(name_words) <= 5
+        and not re.search(r"\b(curriculum|cv|résumé|resume|experiencia|educación|formación|habilidades|perfil|resumen|proyectos)\b", first_line, re.I)
+        and (first_line.istitle() or first_line.upper() == first_line)
+    )
+    if first_line and len(first_line) <= 100 and looks_like_name:
+        result["full_name"] = first_line
+
+    if len(lines) > 1:
+        role_candidate = lines[1].strip(" \t-|")
+        if (
+            role_candidate
+            and len(role_candidate) <= 120
+            and not re.search(r"@|\+?\d[\d\s().-]{7,}", role_candidate)
+            and not any(pattern.match(role_candidate) for pattern in _SECTION_PATTERNS.values())
+        ):
+            result["role_title"] = role_candidate
+
+    location_match = re.search(
+        r"(?im)^(?:ciudad|ubicaci[oó]n|location|localidad)\s*[:\-]\s*(.+)$",
+        raw_text,
+    )
+    if location_match:
+        result["location"] = " ".join(location_match.group(1).split())
+
+    return result
+
+
 def _collect_profile_corpus(profile: CVProfile, extra_text: str = "") -> str:
     """Reúne en un solo texto normalizado los campos reales de CVProfile + texto adicional."""
     parts: list[str] = [

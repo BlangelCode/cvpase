@@ -3,7 +3,7 @@ from PIL import Image
 import pytest
 
 from app.models import ContactInfo
-from app.vcard_gen import build_vcard, generate_contact_qr, generate_qr_image
+from app.vcard_gen import _build_vcard, generate_contact_qr, _generate_qr_image
 
 
 def test_build_vcard_contains_expected_fields():
@@ -14,7 +14,7 @@ def test_build_vcard_contains_expected_fields():
         email="ana@correo.com",
         location="Valencia",
     )
-    vcard = build_vcard(contact, note="Disponibilidad inmediata para soporte y redes.")
+    vcard = _build_vcard(contact, note="Disponibilidad inmediata para soporte y redes.")
 
     assert "BEGIN:VCARD" in vcard
     assert "VERSION:3.0" in vcard
@@ -45,4 +45,4 @@ def test_generate_contact_qr_creates_valid_png(tmp_path: Path):
 
 def test_generate_qr_image_rejects_empty_payload(tmp_path: Path):
     with pytest.raises(ValueError):
-        generate_qr_image("   ", tmp_path / "empty.png")
+        _generate_qr_image("   ", tmp_path / "empty.png")

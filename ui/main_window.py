@@ -4,22 +4,35 @@ from pathlib import Path
 import re
 import flet as ft
 
-from app.cv_parser import analyze_cv_for_role, normalize_cv_text
+from app.cv_parser import analyze_cv_for_role, extract_text_from_pdf, parse_cv_text
 from app.interview_ai import (
     advance_session_turn,
     create_interview_session,
     evaluate_turn,
 )
-from app.models import ATSAnalysis, ContactInfo, CVProfile, InterviewSession
+from app.models import (
+    ATSAnalysis,
+    ContactInfo,
+    CVProfile,
+    CVTemplate,
+    CV_TEMPLATE_LABELS,
+    InterviewSession,
+)
 from app.pdf_ats_gen import generate_ats_pdf
 from app.vcard_gen import generate_contact_qr
 from ui.components import (
     keyword_chips,
-    privacy_banner,
+    navigation_sidebar,
+    primary_action_button,
     qr_preview_box,
-    section_card,
+    styled_text_field,
     warnings_box,
 )
+from ui.cv_editor import build_cv_editor_dialog, build_cv_intake_panel
+from ui.cv_preview import build_cv_preview
+from ui.export_view import build_export_view
+from ui.interview_view import build_interview_view
+from ui.profile_ats_view import build_profile_ats_view
 
 
 def _split_lines_or_commas(raw: str) -> list[str]:
@@ -37,77 +50,102 @@ def build_main_window(page: ft.Page) -> None:
     """Construye la ventana principal de CVPase y conecta el flujo completo."""
     page.title = "CVPase — Optimizador ATS, Entrevista y Tarjeta QR"
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.scroll = ft.ScrollMode.AUTO
-    page.padding = 20
+    page.scroll = None
+    page.padding = 0
+    page.bgcolor = ft.Colors.GREY_50
 
     output_dir = Path("output")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     current_analysis: ATSAnalysis | None = None
     current_session: InterviewSession | None = None
+    current_profile: CVProfile | None = None
     active_warnings: list[str] = []
     last_qr_path: Path | None = None
+    profile_editor_snapshot: list[str] = []
+    profile_editor_dialog: ft.AlertDialog | None = None
 
     # --- Campos de Perfil y Contacto ---
-    full_name_field = ft.TextField(label="Nombre completo *", value="Ángel López", expand=True)
-    role_title_field = ft.TextField(
+    full_name_field = styled_text_field(label="Nombre completo *", value="Name Lastname", expand=True)
+    role_title_field = styled_text_field(
         label="Rol principal actual / objetivo *",
-        value="Desarrollador Python",
+        value="Developer",
         expand=True,
     )
-    phone_field = ft.TextField(label="Teléfono *", value="+58 412-0000000", expand=True)
-    email_field = ft.TextField(label="Correo electrónico *", value="angel.dev@example.com", expand=True)
-    location_field = ft.TextField(
+    phone_field = styled_text_field(label="Teléfono *", value="+00 0000000000", expand=True)
+    email_field = styled_text_field(
+        label="Correo electrónico *",
+        value="mail@example.com",
+        expand=True,
+    )
+    location_field = styled_text_field(
         label="Ciudad / Región (sin dirección exacta)",
-        value="Guacara, Carabobo",
         expand=True,
     )
-    target_role_field = ft.TextField(
+    target_role_field = styled_text_field(
         label="Puesto objetivo para análisis ATS y entrevista *",
-        value="Backend Python Developer",
         expand=True,
     )
-    summary_field = ft.TextField(
+    summary_field = styled_text_field(
         label="Resumen profesional",
         multiline=True,
         min_lines=2,
         max_lines=4,
-        value="Desarrollo soluciones en Python y SQLite con enfoque en automatización y claridad.",
+        expand=True,
     )
-    skills_field = ft.TextField(
+    skills_field = styled_text_field(
         label="Habilidades (separadas por coma o línea)",
         multiline=True,
         min_lines=2,
         max_lines=3,
-        value="Python, SQLite3, Git, Flet",
+        expand=True,
     )
-    experience_field = ft.TextField(
+    experience_field = styled_text_field(
         label="Experiencia o proyectos relevantes (uno por línea o separado por ;)",
         multiline=True,
         min_lines=2,
         max_lines=4,
-        value="Automatización de tareas y reportes en Python",
+        expand=True,
     )
-    education_field = ft.TextField(
+    education_field = styled_text_field(
         label="Formación académica (uno por línea o separado por ;)",
         multiline=True,
         min_lines=2,
         max_lines=3,
-        value="Bachillerato en Ciencias",
-    )
-
-    # --- Campos de Análisis ATS ---
-    pdf_path_field = ft.TextField(
-        label="Ruta de archivo PDF (opcional)",
-        hint_text="Ej. C:/ruta/cv.pdf",
         expand=True,
     )
-    cv_raw_text_field = ft.TextField(
-        label="Texto del CV o descripción de vacante/experiencia (opcional)",
+
+    # --- Entrada compartida del currículum ---
+    cv_raw_text_field = styled_text_field(
+        label="Texto del currículum",
+        hint_text="Pega aquí el texto de tu currículum...",
         multiline=True,
-        min_lines=3,
-        max_lines=6,
+        min_lines=2,
+        max_lines=3,
+        expand=True,
+        width=600,
     )
+    cv_file_status = ft.Text(
+        "Ningún PDF seleccionado",
+        size=11,
+        color=ft.Colors.GREY_600,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    file_picker = ft.FilePicker()
+    page.services.append(file_picker)
+
+    profile_editor_fields = [
+        full_name_field,
+        role_title_field,
+        phone_field,
+        email_field,
+        location_field,
+        summary_field,
+        skills_field,
+        experience_field,
+        education_field,
+    ]
     ats_results_container = ft.Column(
         spacing=10,
         controls=[
@@ -121,26 +159,19 @@ def build_main_window(page: ft.Page) -> None:
     )
 
     # --- Controles de Entrevista ---
-    interview_mode_dropdown = ft.Dropdown(
-        label="Modo de entrevista",
-        value="local",
-        width=220,
-        options=[
-            ft.dropdown.Option("local", "Local sin conexión (recomendado MVP)"),
-            ft.dropdown.Option("ai", "IA (usa google-genai si está configurado)"),
-        ],
-    )
+    interview_ai_switch = ft.Switch(label="IA", value=False)
     question_text = ft.Text(
         "Inicia una sesión de entrevista para recibir tu primera pregunta.",
         size=14,
         weight=ft.FontWeight.W_600,
     )
-    answer_field = ft.TextField(
+    answer_field = styled_text_field(
         label="Tu respuesta",
         multiline=True,
         min_lines=3,
         max_lines=5,
         hint_text="Describe contexto, acciones que realizaste y resultados observables...",
+        expand=True,
     )
     feedback_text = ft.Text(
         "Aquí aparecerá la retroalimentación de tu respuesta.",
@@ -167,7 +198,45 @@ def build_main_window(page: ft.Page) -> None:
         warnings_container.controls = [warnings_box(active_warnings)]
         page.update()
 
+    def apply_parsed_cv_text(raw_text: str) -> None:
+        parsed = parse_cv_text(raw_text)
+        if not parsed:
+            return
+
+        field_mapping = {
+            "full_name": full_name_field,
+            "role_title": role_title_field,
+            "phone": phone_field,
+            "email": email_field,
+            "location": location_field,
+            "summary": summary_field,
+            "skills": skills_field,
+            "experience": experience_field,
+            "education": education_field,
+        }
+        for field in field_mapping.values():
+            field.value = ""
+        target_role_field.value = ""
+        for key, field in field_mapping.items():
+            value = parsed.get(key)
+            if isinstance(value, list):
+                field.value = "\n".join(value)
+            elif isinstance(value, str) and value.strip():
+                field.value = value.strip()
+
+        role_title = parsed.get("role_title")
+        if isinstance(role_title, str) and role_title.strip():
+            target_role_field.value = role_title.strip()
+
+        refresh_cv_preview()
+
+    def on_cv_text_change(_: ft.Event[ft.TextField]) -> None:
+        apply_parsed_cv_text(cv_raw_text_field.value or "")
+
+    cv_raw_text_field.on_change = on_cv_text_change
+
     def build_profile_from_form() -> CVProfile | None:
+        nonlocal current_profile
         try:
             contact = ContactInfo(
                 full_name=full_name_field.value or "",
@@ -176,7 +245,7 @@ def build_main_window(page: ft.Page) -> None:
                 email=email_field.value or "",
                 location=location_field.value or "",
             )
-            return CVProfile(
+            current_profile = CVProfile(
                 contact=contact,
                 summary=summary_field.value or "",
                 skills=_split_lines_or_commas(skills_field.value or ""),
@@ -184,9 +253,52 @@ def build_main_window(page: ft.Page) -> None:
                 education=_split_lines_or_commas(education_field.value or ""),
                 raw_text=cv_raw_text_field.value or "",
             )
+            return current_profile
         except Exception as exc:  # noqa: BLE001
             set_warnings([f"Revisa los campos del perfil: {exc}"])
             return None
+
+    current_profile = build_profile_from_form()
+    selected_template = CVTemplate.ATS_CLASSIC
+    cv_preview_container = ft.Container(data="cv-preview")
+
+    def build_preview_profile() -> CVProfile | None:
+        if current_profile is None:
+            return None
+        contact = current_profile.contact.model_copy(
+            update={
+                "full_name": full_name_field.value or "",
+                "role_title": role_title_field.value or "",
+                "phone": phone_field.value or "",
+                "email": email_field.value or "",
+                "location": location_field.value or "",
+            }
+        )
+        return current_profile.model_copy(
+            update={
+                "contact": contact,
+                "summary": summary_field.value or "",
+                "skills": _split_lines_or_commas(skills_field.value or ""),
+                "experience": _split_lines_or_commas(experience_field.value or ""),
+                "education": _split_lines_or_commas(education_field.value or ""),
+                "raw_text": cv_raw_text_field.value or "",
+            }
+        )
+
+    def refresh_cv_preview() -> None:
+        cv_preview_container.content = build_cv_preview(
+            profile=build_preview_profile(),
+            template=selected_template,
+            analysis=current_analysis,
+        )
+        page.update()
+
+    def on_profile_draft_change(_: ft.Event[ft.TextField]) -> None:
+        refresh_cv_preview()
+
+    for editor_field in profile_editor_fields:
+        editor_field.on_change = on_profile_draft_change
+    refresh_cv_preview()
 
     def on_analyze_ats(_: ft.Event[ft.Button]) -> None:
         nonlocal current_analysis
@@ -194,55 +306,102 @@ def build_main_window(page: ft.Page) -> None:
         if profile is None:
             return
 
-        raw_pdf = (pdf_path_field.value or "").strip()
-        pdf_arg = Path(raw_pdf) if raw_pdf else None
-        extracted_text, parse_warnings = normalize_cv_text(
-            raw_text=cv_raw_text_field.value or "",
-            pdf_path=pdf_arg,
-        )
-
         target_role = (target_role_field.value or "").strip() or profile.contact.role_title
         analysis = analyze_cv_for_role(
             profile=profile,
             target_role=target_role,
-            cv_text=extracted_text,
         )
         current_analysis = analysis
+        refresh_cv_preview()
+        keyword_count = len(analysis.matched_keywords) + len(analysis.missing_keywords)
+        score = round(len(analysis.matched_keywords) / keyword_count * 100) if keyword_count else 0
 
         ats_results_container.controls = [
-            ft.Text(
-                f"Puesto evaluado: {analysis.target_role}",
-                size=13,
-                weight=ft.FontWeight.BOLD,
-            ),
-            keyword_chips(
-                "Palabras clave presentes",
-                analysis.matched_keywords,
-                ft.Colors.GREEN_100,
-                ft.Colors.GREEN_900,
-            ),
-            keyword_chips(
-                "Palabras clave faltantes (revisa si aplican a tu experiencia real)",
-                analysis.missing_keywords,
-                ft.Colors.RED_100,
-                ft.Colors.RED_900,
-            ),
-            ft.Column(
-                spacing=4,
+            ft.Row(
+                expand=True,
+                spacing=18,
+                vertical_alignment=ft.CrossAxisAlignment.START,
                 controls=[
-                    ft.Text("Recomendaciones", size=13, weight=ft.FontWeight.BOLD),
-                    *[ft.Text(f"• {rec}", size=12) for rec in analysis.recommendations],
+                    ft.Column(
+                        expand=True,
+                        spacing=12,
+                        controls=[
+                            ft.Row(
+                                spacing=12,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.ProgressRing(
+                                        value=score / 100,
+                                        width=48,
+                                        height=48,
+                                        stroke_width=6,
+                                        color=ft.Colors.GREEN_700,
+                                    ),
+                                    ft.Column(
+                                        spacing=2,
+                                        controls=[
+                                            ft.Text("Compatibilidad ATS", size=12),
+                                            ft.Text(
+                                                f"{score}%",
+                                                size=19,
+                                                weight=ft.FontWeight.BOLD,
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            keyword_chips(
+                                "Palabras clave presentes",
+                                analysis.matched_keywords,
+                                ft.Colors.GREEN_100,
+                                ft.Colors.GREEN_900,
+                            ),
+                            keyword_chips(
+                                "Palabras clave faltantes",
+                                analysis.missing_keywords,
+                                ft.Colors.RED_100,
+                                ft.Colors.RED_900,
+                            ),
+                        ],
+                    ),
+                    ft.Column(
+                        expand=True,
+                        spacing=8,
+                        controls=[
+                            ft.Text(
+                                "Recomendaciones",
+                                size=13,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            *[
+                                ft.Text(f"• {rec}", size=12)
+                                for rec in analysis.recommendations
+                            ],
+                        ],
+                    ),
+                    ft.Column(
+                        expand=True,
+                        spacing=8,
+                        controls=[
+                            ft.Text(
+                                "Resumen optimizado",
+                                size=13,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            styled_text_field(
+                                label="Borrador editable",
+                                value=analysis.optimized_summary,
+                                multiline=True,
+                                min_lines=3,
+                                max_lines=5,
+                                expand=True,
+                            ),
+                        ],
+                    ),
                 ],
             ),
-            ft.TextField(
-                label="Borrador de resumen optimizado (editable)",
-                value=analysis.optimized_summary,
-                multiline=True,
-                min_lines=2,
-                max_lines=4,
-            ),
         ]
-        set_warnings(parse_warnings)
+        set_warnings([])
 
     def on_start_interview(_: ft.Event[ft.Button]) -> None:
         nonlocal current_session
@@ -250,7 +409,7 @@ def build_main_window(page: ft.Page) -> None:
         target_role = (target_role_field.value or "").strip() or (
             profile.contact.role_title if profile else "Rol profesional"
         )
-        mode = interview_mode_dropdown.value or "local"
+        mode = "ai" if interview_ai_switch.value else "local"
         session_warnings: list[str] = []
 
         session = create_interview_session(
@@ -302,12 +461,18 @@ def build_main_window(page: ft.Page) -> None:
             return
 
         pdf_target = output_dir / "cv_ats.pdf"
+        if selected_template is not CVTemplate.ATS_CLASSIC:
+            pdf_target = output_dir / f"cv_{selected_template.value}.pdf"
         result = generate_ats_pdf(
             profile=profile,
             output_path=pdf_target,
             analysis=current_analysis,
+            template=selected_template,
         )
-        export_status_text.value = f"PDF generado en: {result.pdf_path}"
+        export_status_text.value = (
+            f"PDF ({CV_TEMPLATE_LABELS[selected_template]}) generado en: "
+            f"{result.pdf_path}"
+        )
         set_warnings(result.warnings)
 
     def on_export_qr(_: ft.Event[ft.Button]) -> None:
@@ -333,105 +498,194 @@ def build_main_window(page: ft.Page) -> None:
         export_status_text.value = f"QR vCard 3.0 generado en: {last_qr_path}"
         set_warnings([])
 
-    profile_card = section_card(
-        "1. Perfil Profesional y Puesto Objetivo",
-        "Datos base reutilizados en el análisis ATS, la entrevista y la exportación.",
-        [
+    async def on_pick_pdf(_: ft.Event[ft.Container]) -> None:
+        selected_files = await file_picker.pick_files(
+            dialog_title="Selecciona tu currículum en PDF",
+            file_type=ft.FilePickerFileType.CUSTOM,
+            allowed_extensions=["pdf"],
+            allow_multiple=False,
+        )
+        if not selected_files:
+            return
+
+        selected_file = selected_files[0]
+        cv_file_status.value = f"PDF seleccionado: {selected_file.name}"
+        if not selected_file.path:
+            set_warnings(
+                ["No se pudo acceder al PDF seleccionado. Pega el texto del CV manualmente."]
+            )
+            return
+
+        extracted_text, parse_warnings = extract_text_from_pdf(selected_file.path)
+        if extracted_text:
+            cv_raw_text_field.value = extracted_text
+            apply_parsed_cv_text(extracted_text)
+        set_warnings(parse_warnings)
+
+    def on_open_cv_editor(_: ft.Event[ft.Button]) -> None:
+        nonlocal profile_editor_snapshot
+        if profile_editor_dialog is None:
+            raise RuntimeError("El editor de currículum no está inicializado.")
+        profile_editor_snapshot = [field.value or "" for field in profile_editor_fields]
+        page.show_dialog(profile_editor_dialog)
+
+    def on_save_cv_editor(_: ft.Event[ft.Button]) -> None:
+        if build_profile_from_form() is None:
+            return
+        page.pop_dialog()
+        refresh_cv_preview()
+        set_warnings([])
+
+    def on_cancel_cv_editor(_: ft.Event[ft.Button]) -> None:
+        for field, value in zip(
+            profile_editor_fields,
+            profile_editor_snapshot,
+            strict=True,
+        ):
+            field.value = value
+        page.pop_dialog()
+        refresh_cv_preview()
+
+    profile_editor_dialog = build_cv_editor_dialog(
+        profile_controls=[
             ft.Row(spacing=10, controls=[full_name_field, role_title_field]),
             ft.Row(spacing=10, controls=[phone_field, email_field, location_field]),
-            target_role_field,
             summary_field,
             skills_field,
             experience_field,
             education_field,
         ],
+        on_save=on_save_cv_editor,
+        on_cancel=on_cancel_cv_editor,
+    )
+    cv_intake_panel = build_cv_intake_panel(
+        on_upload=on_pick_pdf,
+        file_status=cv_file_status,
+        resume_text_field=cv_raw_text_field,
     )
 
-    ats_card = section_card(
-        "2. Diagnóstico ATS (PDF o Texto)",
-        "Extrae texto de PDF con pypdf o evalúa texto pegado frente al puesto objetivo.",
-        [
-            pdf_path_field,
-            cv_raw_text_field,
-            ft.Button(
-                "Analizar CV para el puesto",
-                icon=ft.Icons.SEARCH_ROUNDED,
-                on_click=on_analyze_ats,
-            ),
-            ats_results_container,
-        ],
+    profile_view = build_profile_ats_view(
+        target_role_control=target_role_field,
+        analyze_button=primary_action_button(
+            "Analizar",
+            ft.Icons.SEARCH_ROUNDED,
+            on_analyze_ats,
+        ),
+        results_control=ats_results_container,
+        on_edit_cv=on_open_cv_editor,
     )
 
-    interview_card = section_card(
-        "3. Simulador de Entrevista",
-        "Practica por turnos con retroalimentación local sin conexión o gancho IA.",
-        [
+    interview_view = build_interview_view(
+        practice_controls=[
             ft.Row(
                 spacing=12,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    interview_mode_dropdown,
-                    ft.Button(
+                    ft.Text("Local", size=13),
+                    interview_ai_switch,
+                    primary_action_button(
                         "Iniciar / Reiniciar entrevista",
-                        icon=ft.Icons.PLAY_ARROW_ROUNDED,
-                        on_click=on_start_interview,
+                        ft.Icons.PLAY_ARROW_ROUNDED,
+                        on_start_interview,
                     ),
-                    turn_counter_text,
                 ],
             ),
             question_text,
             answer_field,
-            ft.Button(
+            primary_action_button(
                 "Evaluar y siguiente turno",
-                icon=ft.Icons.SEND_ROUNDED,
-                on_click=on_evaluate_and_next,
+                ft.Icons.SEND_ROUNDED,
+                on_evaluate_and_next,
             ),
+        ],
+        feedback_controls=[
+            turn_counter_text,
             feedback_text,
         ],
+        on_edit_cv=on_open_cv_editor,
     )
 
-    export_card = section_card(
-        "4. Exportación PDF ATS y QR vCard 3.0",
-        "Genera archivos listos para revisión y demostración en la carpeta output/.",
-        [
-            ft.Row(
+    def on_template_change(event: ft.Event[ft.RadioGroup]) -> None:
+        nonlocal selected_template
+        selected_template = CVTemplate(event.control.value)
+        refresh_cv_preview()
+
+    template_options = ft.RadioGroup(
+        value=selected_template.value,
+        on_change=on_template_change,
+        content=ft.Column(
+            spacing=2,
+            controls=[
+                ft.Radio(value=template.value, label=label)
+                for template, label in CV_TEMPLATE_LABELS.items()
+            ],
+        ),
+    )
+
+    export_view = build_export_view(
+        pdf_controls=[
+            primary_action_button(
+                "Exportar PDF",
+                ft.Icons.PICTURE_AS_PDF_ROUNDED,
+                on_export_pdf,
+            ),
+        ],
+        template_options=template_options,
+        preview_control=cv_preview_container,
+        qr_controls=[
+            ft.Column(
                 spacing=12,
-                wrap=True,
                 controls=[
-                    ft.Button(
-                        "Exportar PDF ATS",
-                        icon=ft.Icons.PICTURE_AS_PDF_ROUNDED,
-                        on_click=on_export_pdf,
-                    ),
-                    ft.Button(
+                    primary_action_button(
                         "Exportar QR vCard (.png)",
-                        icon=ft.Icons.QR_CODE_2_ROUNDED,
-                        on_click=on_export_qr,
+                        ft.Icons.QR_CODE_2_ROUNDED,
+                        on_export_qr,
                     ),
+                    qr_preview_container,
                 ],
             ),
-            export_status_text,
-            qr_preview_container,
         ],
+        status_control=export_status_text,
+        on_edit_cv=on_open_cv_editor,
     )
 
-    page.add(
-        ft.Column(
-            spacing=14,
+    views = [profile_view, interview_view, export_view]
+    current_view = ft.Container(
+        expand=True,
+        data="current-view",
+        content=views[0],
+    )
+
+    def on_navigation_change(selected_index: int) -> None:
+        if not 0 <= selected_index < len(views):
+            return
+        current_view.content = views[selected_index]
+        page.update()
+
+    sidebar = navigation_sidebar(on_navigation_change)
+    main_panel = ft.Container(
+        expand=True,
+        padding=ft.Padding.symmetric(horizontal=28, vertical=24),
+        bgcolor=ft.Colors.GREY_50,
+        content=ft.Column(
+            expand=True,
+            spacing=12,
             controls=[
-                ft.Text("CVPase", size=26, weight=ft.FontWeight.BOLD),
-                ft.Text(
-                    "Herramienta práctica para mejorar legibilidad ATS, practicar "
-                    "entrevistas y exportar CV en PDF + tarjeta de contacto QR.",
-                    size=13,
-                    color=ft.Colors.GREY_700,
-                ),
-                privacy_banner(),
+                cv_intake_panel,
                 warnings_container,
-                profile_card,
-                ats_card,
-                interview_card,
-                export_card,
+                current_view,
+            ],
+        ),
+    )
+    page.add(
+        ft.Row(
+            expand=True,
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            controls=[
+                sidebar,
+                ft.VerticalDivider(width=1, color=ft.Colors.GREY_200),
+                main_panel,
             ],
         )
     )

@@ -1,5 +1,21 @@
+from enum import Enum
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator
+
+
+class CVTemplate(str, Enum):
+    ATS_CLASSIC = "ats_classic"
+    ATS_COMPACT = "ats_compact"
+    MODERN_SIDEBAR = "modern_sidebar"
+    MODERN_MINIMAL = "modern_minimal"
+
+
+CV_TEMPLATE_LABELS: dict[CVTemplate, str] = {
+    CVTemplate.ATS_CLASSIC: "ATS clásico — una columna",
+    CVTemplate.ATS_COMPACT: "ATS compacto — una columna",
+    CVTemplate.MODERN_SIDEBAR: "Moderno lateral — dos columnas",
+    CVTemplate.MODERN_MINIMAL: "Moderno minimalista — dos columnas",
+}
 
 
 def _clean_str(value: str) -> str:
