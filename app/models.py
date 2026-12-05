@@ -3,6 +3,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
+Language = Literal["en", "es"]
+
+
 class CVTemplate(str, Enum):
     ATS_CLASSIC = "ats_classic"
     ATS_COMPACT = "ats_compact"

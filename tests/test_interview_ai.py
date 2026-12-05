@@ -65,3 +65,39 @@ def test_ai_mode_falls_back_to_local_when_no_key(monkeypatch) -> None:
 
     assert session.turns[0].feedback != ""
     assert len(warnings) >= 1
+
+
+def test_local_questions_follow_role_and_language() -> None:
+    backend_session = create_interview_session(
+        target_role="Backend Developer",
+        language="en",
+    )
+    marketing_session = create_interview_session(
+        target_role="Marketing Manager",
+        language="es",
+    )
+    unknown_role_session = create_interview_session(
+        target_role="Museum Curator",
+        language="en",
+    )
+
+    assert "API endpoint" in backend_session.turns[0].question
+    assert "audiencia" in marketing_session.turns[0].question
+    assert "API endpoint" not in unknown_role_session.turns[0].question
+
+
+def test_local_feedback_matches_selected_language() -> None:
+    session = create_interview_session(
+        target_role="Software Tester",
+        language="en",
+    )
+
+    turn = evaluate_turn(
+        session=session,
+        turn_index=0,
+        answer="I tested the feature and documented the issue clearly for the team.",
+        language="en",
+    )
+
+    assert turn.feedback.startswith("Strength:")
+    assert "Suggestion:" in turn.feedback

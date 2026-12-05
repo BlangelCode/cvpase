@@ -49,6 +49,7 @@ def build_cv_intake_panel(
                                 alignment=ft.MainAxisAlignment.CENTER,
                                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                                 spacing=5,
+                                width=300,
                                 controls=[
                                     ft.Icon(
                                         ft.Icons.UPLOAD_FILE_ROUNDED,

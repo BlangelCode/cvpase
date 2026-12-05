@@ -8,6 +8,7 @@ import flet as ft
 
 def navigation_sidebar(
     on_change: Callable[[int], None],
+    language_control: ft.Control,
 ) -> ft.Container:
     """Crea una barra lateral fija con selección visible para cada vista."""
     navigation_items: list[ft.Container] = []
@@ -70,7 +71,7 @@ def navigation_sidebar(
                     spacing=2,
                     controls=[
                         ft.Row(
-                            spacing=10,
+                            spacing=8,
                             controls=[
                                 ft.Icon(
                                     ft.Icons.WORK_OUTLINE,
@@ -78,6 +79,8 @@ def navigation_sidebar(
                                     size=26,
                                 ),
                                 ft.Text("CVPase", size=21, weight=ft.FontWeight.BOLD),
+                                ft.Container(expand=True),
+                                language_control,
                             ],
                         ),
                         ft.Text(

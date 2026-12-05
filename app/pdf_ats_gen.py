@@ -21,7 +21,14 @@ from reportlab.platypus import (
     Spacer,
 )
 
-from app.models import ATSAnalysis, CVProfile, CVTemplate, ExportResult
+from app.models import ATSAnalysis, CVProfile, CVTemplate, ExportResult, Language
+
+_SECTION_TITLES_EN = {
+    "Resumen Profesional": "Professional Summary",
+    "Habilidades": "Skills",
+    "Experiencia": "Experience",
+    "Educación": "Education",
+}
 
 
 def _escape_pdf(value: str) -> str:
@@ -44,10 +51,16 @@ def _format_contact_line(profile: CVProfile) -> str:
     return " | ".join(parts)
 
 
-def _add_section_heading(story: list, title: str, heading_style: ParagraphStyle) -> None:
+def _add_section_heading(
+    story: list,
+    title: str,
+    heading_style: ParagraphStyle,
+    language: Language,
+) -> None:
     """Agrega encabezado lineal de sección compatible con lectura ATS."""
     story.append(Spacer(1, 10))
-    story.append(Paragraph(_escape_pdf(title.upper()), heading_style))
+    localized_title = title if language == "es" else _SECTION_TITLES_EN.get(title, title)
+    story.append(Paragraph(_escape_pdf(localized_title.upper()), heading_style))
     story.append(Spacer(1, 2))
     story.append(
         HRFlowable(
@@ -80,6 +93,7 @@ def _generate_two_column_pdf(
     analysis: ATSAnalysis | None,
     compress: bool,
     template: CVTemplate,
+    language: Language,
 ) -> ExportResult:
     warnings: list[str] = []
     is_sidebar = template is CVTemplate.MODERN_SIDEBAR
@@ -228,17 +242,21 @@ def _generate_two_column_pdf(
     sidebar_story: list = [
         Paragraph(_escape_pdf(contact.full_name), name_style),
         Paragraph(_escape_pdf(contact.role_title), role_style),
-        Paragraph("CONTACTO", sidebar_heading),
+        Paragraph("CONTACT" if language == "en" else "CONTACTO", sidebar_heading),
     ]
     for detail in (contact.email, contact.phone, contact.location):
         if detail.strip():
             sidebar_story.append(Paragraph(_escape_pdf(detail), sidebar_body))
 
     if profile.skills:
-        sidebar_story.append(Paragraph("HABILIDADES", sidebar_heading))
+        sidebar_story.append(
+            Paragraph("SKILLS" if language == "en" else "HABILIDADES", sidebar_heading)
+        )
         _append_string_items(sidebar_story, profile.skills, sidebar_body, "• ")
     if profile.education:
-        sidebar_story.append(Paragraph("FORMACIÓN", sidebar_heading))
+        sidebar_story.append(
+            Paragraph("EDUCATION" if language == "en" else "FORMACIÓN", sidebar_heading)
+        )
         _append_string_items(sidebar_story, profile.education, sidebar_body, "• ")
 
     summary_text = (
@@ -250,25 +268,41 @@ def _generate_two_column_pdf(
     if analysis and analysis.target_role:
         main_story.extend(
             [
-                Paragraph("PUESTO OBJETIVO", main_heading),
+                Paragraph(
+                    "TARGET ROLE" if language == "en" else "PUESTO OBJETIVO",
+                    main_heading,
+                ),
                 Paragraph(_escape_pdf(analysis.target_role), main_body),
             ]
         )
     if summary_text:
         main_story.extend(
             [
-                Paragraph("RESUMEN PROFESIONAL", main_heading),
+                Paragraph(
+                    "PROFESSIONAL SUMMARY" if language == "en" else "RESUMEN PROFESIONAL",
+                    main_heading,
+                ),
                 Paragraph(_escape_pdf(summary_text), main_body),
             ]
         )
     else:
-        warnings.append("El perfil no incluye resumen profesional.")
+        warnings.append(
+            "The profile has no professional summary."
+            if language == "en"
+            else "El perfil no incluye resumen profesional."
+        )
 
     if profile.experience:
-        main_story.append(Paragraph("EXPERIENCIA", main_heading))
+        main_story.append(
+            Paragraph("EXPERIENCE" if language == "en" else "EXPERIENCIA", main_heading)
+        )
         _append_string_items(main_story, profile.experience, main_item, "• ")
     if not (profile.skills or profile.experience or profile.education or summary_text):
-        warnings.append("El perfil no incluye información para mostrar.")
+        warnings.append(
+            "The profile has no information to display."
+            if language == "en"
+            else "El perfil no incluye información para mostrar."
+        )
 
     doc.build(
         [
@@ -279,7 +313,11 @@ def _generate_two_column_pdf(
         ]
     )
     if not target.exists() or target.stat().st_size == 0:
-        warnings.append("No se pudo verificar el tamaño del archivo PDF generado.")
+        warnings.append(
+            "The generated PDF file size could not be verified."
+            if language == "en"
+            else "No se pudo verificar el tamaño del archivo PDF generado."
+        )
         return ExportResult(pdf_path=None, qr_path=None, warnings=warnings)
     return ExportResult(pdf_path=str(target), qr_path=None, warnings=warnings)
 
@@ -290,6 +328,7 @@ def generate_ats_pdf(
     analysis: ATSAnalysis | None = None,
     compress: bool = False,
     template: CVTemplate = CVTemplate.ATS_CLASSIC,
+    language: Language = "en",
 ) -> ExportResult:
     """Genera un PDF seleccionable con la plantilla de currículum indicada."""
     target = Path(output_path)
@@ -301,6 +340,7 @@ def generate_ats_pdf(
             analysis=analysis,
             compress=compress,
             template=template,
+            language=language,
         )
 
     warnings: list[str] = []
@@ -398,9 +438,12 @@ def generate_ats_pdf(
         story.append(Paragraph(contact_line, meta_style))
 
     if analysis and analysis.target_role:
+        target_role_label = (
+            "Target role:" if language == "en" else "Puesto objetivo:"
+        )
         story.append(
             Paragraph(
-                f"<b>Puesto objetivo:</b> {_escape_pdf(analysis.target_role)}",
+                f"<b>{target_role_label}</b> {_escape_pdf(analysis.target_role)}",
                 meta_style,
             )
         )
@@ -412,14 +455,18 @@ def generate_ats_pdf(
         else profile.summary.strip()
     )
     if summary_text:
-        _add_section_heading(story, "Resumen Profesional", heading_style)
+        _add_section_heading(story, "Resumen Profesional", heading_style, language)
         story.append(Paragraph(_escape_pdf(summary_text), body_style))
     else:
-        warnings.append("El perfil no incluye resumen profesional.")
+        warnings.append(
+            "The profile has no professional summary."
+            if language == "en"
+            else "El perfil no incluye resumen profesional."
+        )
 
     # Habilidades
     if profile.skills:
-        _add_section_heading(story, "Habilidades", heading_style)
+        _add_section_heading(story, "Habilidades", heading_style, language)
         clean_skills = [
             _escape_pdf(skill) for skill in profile.skills if skill.strip()
         ]
@@ -428,7 +475,7 @@ def generate_ats_pdf(
 
     # Experiencia
     if profile.experience:
-        _add_section_heading(story, "Experiencia", heading_style)
+        _add_section_heading(story, "Experiencia", heading_style, language)
         for exp in profile.experience:
             cleaned_exp = _escape_pdf(exp)
             if cleaned_exp:
@@ -443,13 +490,17 @@ def generate_ats_pdf(
 
     # Educación
     if profile.education:
-        _add_section_heading(story, "Educación", heading_style)
+        _add_section_heading(story, "Educación", heading_style, language)
         _append_string_items(story, profile.education, item_style, bullet_prefix="• ")
 
     doc.build(story)
 
     if not target.exists() or target.stat().st_size == 0:
-        warnings.append("No se pudo verificar el tamaño del archivo PDF generado.")
+        warnings.append(
+            "The generated PDF file size could not be verified."
+            if language == "en"
+            else "No se pudo verificar el tamaño del archivo PDF generado."
+        )
         return ExportResult(pdf_path=None, qr_path=None, warnings=warnings)
 
     return ExportResult(pdf_path=str(target), qr_path=None, warnings=warnings)

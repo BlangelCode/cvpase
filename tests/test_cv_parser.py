@@ -4,6 +4,7 @@ from reportlab.pdfgen import canvas
 
 from app.cv_parser import (
     analyze_cv_for_role,
+    detect_role_categories,
     extract_text_from_pdf,
     normalize_cv_text,
     parse_cv_text,
@@ -106,6 +107,44 @@ def test_parse_cv_text_handles_inline_pdf_sections() -> None:
     assert parsed["skills"] == ["Python", "SQL", "Git"]
     assert parsed["experience"] == ["Automatización de reportes"]
     assert parsed["education"] == ["Ingeniería Informática"]
+
+
+def test_parse_cv_text_recognizes_english_section_headers() -> None:
+    parsed = parse_cv_text(
+        """
+        Jordan Smith
+        Data Analyst
+        jordan.smith@example.com
+
+        Professional Summary
+        Data analyst experienced in building clear business reports.
+
+        Technical Skills
+        SQL, Python, Tableau
+
+        Work Experience
+        Automated weekly reporting and reduced preparation time.
+
+        Education
+        BSc in Statistics
+        """
+    )
+
+    assert parsed["full_name"] == "Jordan Smith"
+    assert parsed["role_title"] == "Data Analyst"
+    assert parsed["summary"] == "Data analyst experienced in building clear business reports."
+    assert parsed["skills"] == ["SQL", "Python", "Tableau"]
+    assert parsed["experience"] == ["Automated weekly reporting and reduced preparation time."]
+    assert parsed["education"] == ["BSc in Statistics"]
+
+
+def test_detect_role_categories_supports_english_role_titles() -> None:
+    assert detect_role_categories("Senior Backend Python Developer") == [
+        "backend",
+        "python",
+    ]
+    assert detect_role_categories("Data Scientist") == ["data_ai"]
+    assert detect_role_categories("HR Manager") == ["human_resources"]
 
 
 def test_analyze_cv_for_role_identifies_matched_and_missing_keywords() -> None:

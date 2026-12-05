@@ -62,8 +62,20 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
     page = FakePage()
     build_main_window(page)
 
+    assert page.title == "CVPase — ATS Optimizer, Interview Practice & QR Card"
     shell = page.controls[0]
     sidebar = shell.controls[0]
+    language_button = next(
+        control
+        for control in _walk_controls(sidebar)
+        if isinstance(control, ft.Button)
+        and getattr(control, "data", None) == "language-toggle"
+    )
+    language_button.on_click(SimpleNamespace(control=language_button))
+    assert page.title == "CVPase — Optimizador ATS, Entrevista y Tarjeta QR"
+    language_button.on_click(SimpleNamespace(control=language_button))
+    assert page.title == "CVPase — ATS Optimizer, Interview Practice & QR Card"
+
     view_container = next(
         control
         for control in _walk_controls(shell)
@@ -85,12 +97,12 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
         if isinstance(control, ft.TextField)
     }
     for label in (
-        "Puesto objetivo para análisis ATS y entrevista *",
-        "Texto del currículum",
+        "Target role for ATS analysis and interview *",
+        "Resume text",
     ):
         assert shared_fields[label].expand is True
 
-    expected_titles = ["Análisis ATS", "Simulador de entrevista", "PDF y QR"]
+    expected_titles = ["ATS analysis", "Interview simulator", "PDF & QR"]
     visited_views = []
     for index, expected_title in enumerate(expected_titles):
         sidebar_items[index].on_click(SimpleNamespace(control=sidebar_items[index]))
@@ -110,17 +122,17 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
         if isinstance(control, ft.Radio)
     }
     assert template_labels == {
-        "ATS clásico — una columna",
-        "ATS compacto — una columna",
-        "Moderno lateral — dos columnas",
-        "Moderno minimalista — dos columnas",
+        "Classic ATS — one column",
+        "Compact ATS — one column",
+        "Modern sidebar — two columns",
+        "Modern minimal — two columns",
     }
     pdf_card_body = visited_views[2].controls[2].controls[0].content.content.content
     pdf_card_controls = pdf_card_body.controls
     export_button_index = next(
         index
         for index, control in enumerate(pdf_card_controls)
-        if isinstance(control, ft.Button) and control.content == "Exportar PDF"
+        if isinstance(control, ft.Button) and control.content == "Export PDF"
     )
     template_group_index = pdf_card_controls.index(template_group)
     assert template_group_index == export_button_index + 1
@@ -145,10 +157,10 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
         if isinstance(control, ft.Button)
     ]
     edit_buttons = [
-        button for button in action_buttons if button.content == "Añadir/editar CV"
+        button for button in action_buttons if button.content == "Add / edit resume"
     ]
     primary_buttons = [
-        button for button in action_buttons if button.content != "Añadir/editar CV"
+        button for button in action_buttons if button.content != "Add / edit resume"
     ]
     assert len(edit_buttons) == 3
     assert len(primary_buttons) == 5
@@ -167,12 +179,12 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
         for control in _walk_controls(page.active_dialog)
         if isinstance(control, ft.TextField)
     }
-    full_name_field = dialog_fields["Nombre completo *"]
+    full_name_field = dialog_fields["Full name *"]
     full_name_field.value = "Ada Lovelace"
     save_button = next(
         button
         for button in _walk_controls(page.active_dialog)
-        if isinstance(button, ft.Button) and button.content == "Guardar cambios"
+        if isinstance(button, ft.Button) and button.content == "Save changes"
     )
     save_button.on_click(SimpleNamespace(control=save_button))
     assert page.active_dialog is None
@@ -189,18 +201,18 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
         for control in _walk_controls(page.active_dialog)
         if isinstance(control, ft.TextField)
     }
-    assert dialog_fields["Nombre completo *"].value == "Ada Lovelace"
-    dialog_fields["Nombre completo *"].value = "Cambio descartado"
+    assert dialog_fields["Full name *"].value == "Ada Lovelace"
+    dialog_fields["Full name *"].value = "Discarded change"
     cancel_button = next(
         button
         for button in _walk_controls(page.active_dialog)
-        if isinstance(button, ft.Button) and button.content == "Cancelar"
+        if isinstance(button, ft.Button) and button.content == "Cancel"
     )
     cancel_button.on_click(SimpleNamespace(control=cancel_button))
     assert page.active_dialog is None
     assert full_name_field.value == "Ada Lovelace"
 
-    resume_field = shared_fields["Texto del currículum"]
+    resume_field = shared_fields["Resume text"]
     upload_box = next(
         control
         for control in _walk_controls(page.controls[0])
@@ -219,19 +231,19 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
     )
     resume_field.on_change(SimpleNamespace(control=resume_field))
     assert full_name_field.value == "Ángel Mendoza"
-    assert dialog_fields["Rol principal actual / objetivo *"].value == "Python Developer"
-    assert dialog_fields["Correo electrónico *"].value == "blangel.code@gmail.com"
-    assert dialog_fields["Teléfono *"].value == "+58 412-3417507"
-    assert "Desarrollador apasionado" in dialog_fields["Resumen profesional"].value
-    assert dialog_fields["Habilidades (separadas por coma o línea)"].value == "Python\nSQLite\nGit"
-    assert "Desarrollo de aplicaciones" in dialog_fields["Experiencia o proyectos relevantes (uno por línea o separado por ;)"].value
+    assert dialog_fields["Current / target role *"].value == "Python Developer"
+    assert dialog_fields["Email *"].value == "blangel.code@gmail.com"
+    assert dialog_fields["Phone *"].value == "+58 412-3417507"
+    assert "Desarrollador apasionado" in dialog_fields["Professional summary"].value
+    assert dialog_fields["Skills (comma- or line-separated)"].value == "Python\nSQLite\nGit"
+    assert "Desarrollo de aplicaciones" in dialog_fields["Relevant experience or projects (one per line or separated by ;)"].value
 
-    shared_fields["Puesto objetivo para análisis ATS y entrevista *"].value = "FastAPI"
+    shared_fields["Target role for ATS analysis and interview *"].value = "FastAPI"
     sidebar_items[0].on_click(SimpleNamespace(control=sidebar_items[0]))
     analyze_button = next(
         button
         for button in _walk_controls(view_container.content)
-        if isinstance(button, ft.Button) and button.content == "Analizar"
+        if isinstance(button, ft.Button) and button.content == "Analyze"
     )
     analyze_button.on_click(SimpleNamespace(control=analyze_button))
     assert any(

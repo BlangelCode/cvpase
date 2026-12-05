@@ -9,6 +9,7 @@ from app.interview_ai import (
     advance_session_turn,
     create_interview_session,
     evaluate_turn,
+    generate_next_question,
 )
 from app.models import (
     ATSAnalysis,
@@ -33,6 +34,7 @@ from ui.cv_preview import build_cv_preview
 from ui.export_view import build_export_view
 from ui.interview_view import build_interview_view
 from ui.profile_ats_view import build_profile_ats_view
+from ui.translations import Translator
 
 
 def _split_lines_or_commas(raw: str) -> list[str]:
@@ -48,7 +50,10 @@ def _split_lines_or_commas(raw: str) -> list[str]:
 
 def build_main_window(page: ft.Page) -> None:
     """Construye la ventana principal de CVPase y conecta el flujo completo."""
-    page.title = "CVPase — Optimizador ATS, Entrevista y Tarjeta QR"
+    translator = Translator(language="en")
+    page.title = translator.translate(
+        "CVPase — Optimizador ATS, Entrevista y Tarjeta QR"
+    )
     page.theme_mode = ft.ThemeMode.LIGHT
     page.scroll = None
     page.padding = 0
@@ -62,6 +67,9 @@ def build_main_window(page: ft.Page) -> None:
     current_profile: CVProfile | None = None
     active_warnings: list[str] = []
     last_qr_path: Path | None = None
+    last_export_kind = "initial"
+    last_export_path: str | None = None
+    last_pdf_template = CVTemplate.ATS_CLASSIC
     profile_editor_snapshot: list[str] = []
     profile_editor_dialog: ft.AlertDialog | None = None
 
@@ -196,7 +204,22 @@ def build_main_window(page: ft.Page) -> None:
         nonlocal active_warnings
         active_warnings = list(new_warnings)
         warnings_container.controls = [warnings_box(active_warnings)]
+        translator.apply(warnings_container)
         page.update()
+
+    def update_export_status() -> None:
+        if last_export_kind == "pdf":
+            template_label = translator.translate(CV_TEMPLATE_LABELS[last_pdf_template])
+            prefix = translator.translate("PDF generado en:")
+            export_status_text.value = f"{prefix} {last_export_path} — {template_label}"
+        elif last_export_kind == "qr":
+            prefix = translator.translate("QR vCard 3.0 generado en:")
+            export_status_text.value = f"{prefix} {last_export_path}"
+        else:
+            export_status_text.value = translator.translate(
+                "Archivos de salida en carpeta: output/"
+            )
+        translator.apply(export_status_text)
 
     def apply_parsed_cv_text(raw_text: str) -> None:
         parsed = parse_cv_text(raw_text)
@@ -255,7 +278,8 @@ def build_main_window(page: ft.Page) -> None:
             )
             return current_profile
         except Exception as exc:  # noqa: BLE001
-            set_warnings([f"Revisa los campos del perfil: {exc}"])
+            prefix = translator.translate("Revisa los campos del perfil:")
+            set_warnings([f"{prefix} {exc}"])
             return None
 
     current_profile = build_profile_from_form()
@@ -291,6 +315,7 @@ def build_main_window(page: ft.Page) -> None:
             template=selected_template,
             analysis=current_analysis,
         )
+        translator.apply(cv_preview_container)
         page.update()
 
     def on_profile_draft_change(_: ft.Event[ft.TextField]) -> None:
@@ -300,19 +325,7 @@ def build_main_window(page: ft.Page) -> None:
         editor_field.on_change = on_profile_draft_change
     refresh_cv_preview()
 
-    def on_analyze_ats(_: ft.Event[ft.Button]) -> None:
-        nonlocal current_analysis
-        profile = build_profile_from_form()
-        if profile is None:
-            return
-
-        target_role = (target_role_field.value or "").strip() or profile.contact.role_title
-        analysis = analyze_cv_for_role(
-            profile=profile,
-            target_role=target_role,
-        )
-        current_analysis = analysis
-        refresh_cv_preview()
+    def render_ats_analysis(analysis: ATSAnalysis) -> None:
         keyword_count = len(analysis.matched_keywords) + len(analysis.missing_keywords)
         score = round(len(analysis.matched_keywords) / keyword_count * 100) if keyword_count else 0
 
@@ -401,12 +414,28 @@ def build_main_window(page: ft.Page) -> None:
                 ],
             ),
         ]
+        translator.apply(ats_results_container)
+        refresh_cv_preview()
+
+    def on_analyze_ats(_: ft.Event[ft.Button]) -> None:
+        nonlocal current_analysis
+        profile = build_profile_from_form()
+        if profile is None:
+            return
+
+        target_role = (target_role_field.value or "").strip() or profile.contact.role_title
+        current_analysis = analyze_cv_for_role(
+            profile=profile,
+            target_role=target_role,
+            language=translator.language,
+        )
+        render_ats_analysis(current_analysis)
         set_warnings([])
 
     def on_start_interview(_: ft.Event[ft.Button]) -> None:
         nonlocal current_session
         profile = build_profile_from_form()
-        target_role = (target_role_field.value or "").strip() or (
+        target_role = (role_title_field.value or "").strip() or (
             profile.contact.role_title if profile else "Rol profesional"
         )
         mode = "ai" if interview_ai_switch.value else "local"
@@ -416,12 +445,19 @@ def build_main_window(page: ft.Page) -> None:
             target_role=target_role,
             mode=mode,
             profile=profile,
+            language=translator.language,
         )
         current_session = session
         answer_field.value = ""
-        feedback_text.value = "Responde la pregunta actual y pulsa 'Evaluar y siguiente turno'."
+        feedback_text.value = translator.translate(
+            "Responde la pregunta actual y pulsa 'Evaluar y siguiente turno'."
+        )
         question_text.value = session.turns[-1].question
-        turn_counter_text.value = f"Turno: {len(session.turns)}"
+        turn_label = "Turn" if translator.language == "en" else "Turno"
+        turn_counter_text.value = f"{turn_label}: {len(session.turns)}"
+        translator.apply(question_text)
+        translator.apply(feedback_text)
+        translator.apply(turn_counter_text)
         set_warnings(session_warnings)
 
     def on_evaluate_and_next(_: ft.Event[ft.Button]) -> None:
@@ -440,6 +476,7 @@ def build_main_window(page: ft.Page) -> None:
             answer=answer_field.value or "",
             profile=profile,
             warnings=turn_warnings,
+            language=translator.language,
         )
         feedback_text.value = current_session.turns[idx].feedback
 
@@ -449,13 +486,19 @@ def build_main_window(page: ft.Page) -> None:
             answer=answer_field.value or "",
             profile=profile,
             warnings=turn_warnings,
+            language=translator.language,
         )
         answer_field.value = ""
         question_text.value = next_turn.question
-        turn_counter_text.value = f"Turno: {len(current_session.turns)}"
+        turn_label = "Turn" if translator.language == "en" else "Turno"
+        turn_counter_text.value = f"{turn_label}: {len(current_session.turns)}"
+        translator.apply(question_text)
+        translator.apply(feedback_text)
+        translator.apply(turn_counter_text)
         set_warnings(turn_warnings)
 
     def on_export_pdf(_: ft.Event[ft.Button]) -> None:
+        nonlocal last_export_kind, last_export_path, last_pdf_template
         profile = build_profile_from_form()
         if profile is None:
             return
@@ -468,15 +511,16 @@ def build_main_window(page: ft.Page) -> None:
             output_path=pdf_target,
             analysis=current_analysis,
             template=selected_template,
+            language=translator.language,
         )
-        export_status_text.value = (
-            f"PDF ({CV_TEMPLATE_LABELS[selected_template]}) generado en: "
-            f"{result.pdf_path}"
-        )
+        last_export_kind = "pdf"
+        last_export_path = result.pdf_path
+        last_pdf_template = selected_template
+        update_export_status()
         set_warnings(result.warnings)
 
     def on_export_qr(_: ft.Event[ft.Button]) -> None:
-        nonlocal last_qr_path
+        nonlocal last_qr_path, last_export_kind, last_export_path
         profile = build_profile_from_form()
         if profile is None:
             return
@@ -495,12 +539,15 @@ def build_main_window(page: ft.Page) -> None:
         )
         last_qr_path = Path(saved_path)
         qr_preview_container.controls = [qr_preview_box(last_qr_path)]
-        export_status_text.value = f"QR vCard 3.0 generado en: {last_qr_path}"
+        translator.apply(qr_preview_container)
+        last_export_kind = "qr"
+        last_export_path = str(last_qr_path)
+        update_export_status()
         set_warnings([])
 
     async def on_pick_pdf(_: ft.Event[ft.Container]) -> None:
         selected_files = await file_picker.pick_files(
-            dialog_title="Selecciona tu currículum en PDF",
+            dialog_title=translator.translate("Selecciona tu currículum en PDF"),
             file_type=ft.FilePickerFileType.CUSTOM,
             allowed_extensions=["pdf"],
             allow_multiple=False,
@@ -509,14 +556,24 @@ def build_main_window(page: ft.Page) -> None:
             return
 
         selected_file = selected_files[0]
-        cv_file_status.value = f"PDF seleccionado: {selected_file.name}"
+        cv_file_status.value = (
+            f"{translator.translate('PDF seleccionado:')} {selected_file.name}"
+        )
+        translator.apply(cv_file_status)
         if not selected_file.path:
             set_warnings(
-                ["No se pudo acceder al PDF seleccionado. Pega el texto del CV manualmente."]
+                [
+                    translator.translate(
+                        "No se pudo acceder al PDF seleccionado. Pega el texto del CV manualmente."
+                    )
+                ]
             )
             return
 
-        extracted_text, parse_warnings = extract_text_from_pdf(selected_file.path)
+        extracted_text, parse_warnings = extract_text_from_pdf(
+            selected_file.path,
+            language=translator.language,
+        )
         if extracted_text:
             cv_raw_text_field.value = extracted_text
             apply_parsed_cv_text(extracted_text)
@@ -525,7 +582,9 @@ def build_main_window(page: ft.Page) -> None:
     def on_open_cv_editor(_: ft.Event[ft.Button]) -> None:
         nonlocal profile_editor_snapshot
         if profile_editor_dialog is None:
-            raise RuntimeError("El editor de currículum no está inicializado.")
+            raise RuntimeError(
+                translator.translate("El editor de currículum no está inicializado.")
+            )
         profile_editor_snapshot = [field.value or "" for field in profile_editor_fields]
         page.show_dialog(profile_editor_dialog)
 
@@ -660,9 +719,81 @@ def build_main_window(page: ft.Page) -> None:
         if not 0 <= selected_index < len(views):
             return
         current_view.content = views[selected_index]
+        translator.apply(page.controls)
+        translator.apply(profile_editor_dialog)
         page.update()
 
-    sidebar = navigation_sidebar(on_navigation_change)
+    def on_language_toggle(_: ft.Event[ft.Button]) -> None:
+        nonlocal current_analysis
+        translator.toggle()
+        page.title = translator.translate(
+            "CVPase — Optimizador ATS, Entrevista y Tarjeta QR"
+        )
+        language_button.content = "Spanish" if translator.language == "en" else "English"
+
+        if current_analysis is not None:
+            profile = build_preview_profile()
+            if profile is not None:
+                target_role = (
+                    (target_role_field.value or "").strip()
+                    or profile.contact.role_title
+                )
+                if len(target_role) >= 2:
+                    current_analysis = analyze_cv_for_role(
+                        profile=profile,
+                        target_role=target_role,
+                        language=translator.language,
+                    )
+                    render_ats_analysis(current_analysis)
+
+        if current_session and current_session.turns:
+            profile = build_preview_profile()
+            question_warnings: list[str] = []
+            pending_turn = current_session.turns[-1]
+            pending_turn.question = generate_next_question(
+                session=current_session,
+                profile=profile,
+                warnings=question_warnings,
+                language=translator.language,
+            )
+            question_text.value = pending_turn.question
+            previous_index = len(current_session.turns) - 2
+            if previous_index >= 0 and current_session.turns[previous_index].answer:
+                evaluate_turn(
+                    session=current_session,
+                    turn_index=previous_index,
+                    answer=current_session.turns[previous_index].answer,
+                    profile=profile,
+                    warnings=question_warnings,
+                    language=translator.language,
+                )
+                feedback_text.value = current_session.turns[previous_index].feedback
+            else:
+                feedback_text.value = translator.translate(
+                    "Aquí aparecerá la retroalimentación de tu respuesta."
+                )
+            turn_label = "Turn" if translator.language == "en" else "Turno"
+            turn_counter_text.value = f"{turn_label}: {len(current_session.turns)}"
+            translator.apply(question_text)
+            translator.apply(feedback_text)
+            translator.apply(turn_counter_text)
+            if question_warnings:
+                set_warnings(question_warnings)
+
+        update_export_status()
+        translator.apply(page.controls)
+        translator.apply(profile_editor_dialog)
+        page.update()
+
+    language_button = ft.Button(
+        "Spanish",
+        height=36,
+        bgcolor=ft.Colors.PURPLE_50,
+        color=ft.Colors.PURPLE_800,
+        on_click=on_language_toggle,
+        data="language-toggle",
+    )
+    sidebar = navigation_sidebar(on_navigation_change, language_button)
     main_panel = ft.Container(
         expand=True,
         padding=ft.Padding.symmetric(horizontal=28, vertical=24),
@@ -689,3 +820,5 @@ def build_main_window(page: ft.Page) -> None:
             ],
         )
     )
+    translator.apply(page.controls)
+    translator.apply(profile_editor_dialog)

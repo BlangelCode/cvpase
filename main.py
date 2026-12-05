@@ -14,4 +14,4 @@ if __name__ == "__main__":
     if hasattr(ft, "run"):
         ft.run(main)
     else:
-        ft.run(main)
+        ft.app(target=main)
