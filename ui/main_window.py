@@ -718,7 +718,9 @@ def build_main_window(page: ft.Page) -> None:
     def on_navigation_change(selected_index: int) -> None:
         if not 0 <= selected_index < len(views):
             return
+        translator.apply(views[selected_index])
         current_view.content = views[selected_index]
+        translator.apply(views)
         translator.apply(page.controls)
         translator.apply(profile_editor_dialog)
         page.update()

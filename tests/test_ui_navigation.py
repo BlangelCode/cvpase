@@ -51,7 +51,7 @@ def test_shared_cv_editor_and_intake_are_available_across_views(monkeypatch):
     monkeypatch.setattr(
         main_window,
         "extract_text_from_pdf",
-        lambda path: ("Experiencia profesional con FastAPI", []),
+        lambda path, language="en": ("Experiencia profesional con FastAPI", []),
     )
 
     def fake_generate_ats_pdf(**kwargs):
